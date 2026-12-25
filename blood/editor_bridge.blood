@@ -164,13 +164,32 @@ pub fn source_return(view:Cocoa,fresh:bool,fences:[u64]) -> bool {
     }
 }
 
-priv fn type_visual(v:EditorViews,r:CocoaRange,input:Cocoa,mut draft:[u64],spans:[u64],fences:[u64]) needs {EditorKit,Foundation} {
+@export("fullbleed_source_table_break")
+pub fn source_table_break(view:Cocoa) -> bool {
+    provide {EditorKit,Foundation,Mac} {
+        if EditorKit.marked(view) {return false}
+        let selection=EditorKit.selected(view)
+        let body=cocoa_text(EditorKit.string(view))
+        let change=table_break_edit(body,selection) ?? return false
+        editor_apply(change)
+        return true
+    }
+}
+
+priv fn type_visual(v:EditorViews,r:CocoaRange,input:Cocoa,table:bool,cell_end:u64,mut draft:[u64],spans:[u64],fences:[u64]) needs {EditorKit,Foundation} {
     let selection=EditorKit.selected(v.source)
     let source=EditorKit.string(v.source)
     let length=EditorKit.length(input)
     let range:Vec<u64> =[r.start,r.length]
     if !visual_target(spans,fences,mut range,v.fresh,length>0,EditorKit.selected(v.page).start,
         EditorKit.length(EditorKit.string(v.page)),selection.start,selection.length,EditorKit.length(source)) {return}
+    if table && cell_end>0 && v.fresh && r.length==0 {
+        range[0]=cell_end-1
+        if selection.length==0 && selection.start>range[0] && selection.start<=EditorKit.length(source) {
+            let gap=cocoa_text(EditorKit.substring(source,CocoaRange {start:range[0],length:selection.start-range[0]}))
+            if gap.replace(" ","").replace("\t","").is_empty() {range[0]=selection.start}
+        }
+    }
     let raw=CocoaRange {start:range[0],length:range[1]}
     // Most keystrokes can directly replace the mapped range without copying a line.
     if raw.length==0 && length>0 && length<=3 {
@@ -234,7 +253,7 @@ pub fn editor_event(op:Cocoa,move r:CocoaRange,payload:u64,move after:CocoaRange
             }
             "reveal" | "select" => select_text(v,r,name=="reveal",spans,fences)
             "edit" => edit_text(v,r,arg,after,mut draft)
-            "input" => type_visual(v,r,arg,mut draft,spans,fences)
+            "input" | "tableInput" => type_visual(v,r,arg,name=="tableInput",after.start,mut draft,spans,fences)
             "hit" => {if payload!=0 {editor_hit(v,arg,mut draft,spans,fences)}}
             "exit" => {
                 let markdown=cocoa_text(EditorKit.string(v.source))
@@ -249,7 +268,8 @@ pub fn editor_event(op:Cocoa,move r:CocoaRange,payload:u64,move after:CocoaRange
             "selection" => {
                 if payload==shown.raw {
                     if !visual || !fresh {return}
-                    let raw=translated_range(EditorKit.selected(shown),spans,fences,true)
+                    let raw=if after.start>0 {CocoaRange {start:after.start-1}}
+                        else {translated_range(EditorKit.selected(shown),spans,fences,true)}
                     select_text(v,raw,false,spans,fences)
                     if draft[header_slot]!=no_fence || draft[diagram_slot]!=no_fence {
                         let line=EditorKit.line(EditorKit.string(source),raw)

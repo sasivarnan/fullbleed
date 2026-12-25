@@ -279,7 +279,15 @@ priv fn install_layout(s:Sheet,p:Page,cards:Cocoa,spans:[u64],attachments:Vec<bo
         let style=cell_style(table,cell,z)
         Typesetter.spacing(style,2.0*z)
         Typesetter.align(style,if cell.align=="c" {center_alignment} else if cell.align=="r" {right_alignment} else {0})
-        Typesetter.attribute(s.shown,Typesetter.keys().paragraph,style,displayed(spans,cell.first,cell.end))
+        let range=displayed(spans,cell.first,cell.end)
+        Typesetter.attribute(s.shown,Typesetter.keys().paragraph,style,range)
+        if range.length>0 {
+            for i in cell.first..cell.end {
+                if p.runs[i].kind!="cellEnd" {continue}
+                let end=Typesetter.number(Typesetter.numbers(),(spans[4*i]+1).to_i64())
+                Typesetter.attribute(s.shown,ns("FBCellEnd"),end,CocoaRange {start:range.start+range.length-1,length:1})
+            }
+        }
     }
     let fences:Vec<u64> = []
     for card in p.layout.cards {

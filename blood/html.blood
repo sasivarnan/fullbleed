@@ -51,7 +51,10 @@ priv fn html_color(tag:str) -> str {
 priv fn html_inline(mut p:Page,s:str,i:u64,end:u64,depth:u64) -> u64 {
     let tag=s[i..end].clone()
     let k=std.text.ascii_lower_str(tag[1..tag.len()-1].trim().split(" ")[0])
-    if k=="br" || k=="br/" {piece(mut p,tag,"\n","html","");return end}
+    if k=="br" || k=="br/" {
+        piece(mut p,tag,if p.in_table_cell {"\u{2028}"} else {"\n"},"html","")
+        return end
+    }
     if k=="img" && !html_attr(tag,"src").is_empty() {
         piece(mut p,tag,html_attr(tag,"alt"),"image",html_attr(tag,"src"))
         return end

@@ -20,10 +20,18 @@ extern void fullbleed_scrolled(id),fullbleed_resized(id,id);
 @end
 static EditorDelegate *editorDelegate;
 @implementation EditorDelegate
-- (void)textViewDidChangeSelection:(NSNotification *)n {editorEvent(@"selection",caret,n.object,caret);}
+- (void)textViewDidChangeSelection:(NSNotification *)n {
+    NSUInteger end=n.object==pageText?cellEnd(pageText,pageText.selectedRange):0;
+    editorEvent(@"selection",caret,n.object,NSMakeRange(end,0));
+}
 - (BOOL)textView:(NSTextView *)v shouldChangeTextInRange:(NSRange)r replacementString:(NSString *)text {
     if(updating || v==sourceText || !text)return YES;
-    if(visual())editorEvent(@"input",r,text,caret);
+    if(visual()){
+        NSTextTableBlock *block=visualCell((NativeText *)v,r);
+        if(block && [text rangeOfCharacterFromSet:NSCharacterSet.newlineCharacterSet].location==NSNotFound)
+            editorEvent(@"tableInput",r,text,NSMakeRange(cellEnd((NativeText *)v,r),0));
+        else editorEvent(@"input",r,text,caret);
+    }
     return NO;
 }
 - (void)textDidChange:(NSNotification *)n {editorEvent(@"change",caret,n.object,caret);}

@@ -25,6 +25,7 @@ priv struct Page {
     runs:Vec<Run> = []
     headings:Vec<Heading> = []
     in_comment:bool=false
+    in_table_cell:bool=false
     notes:std.json.Value=std.json.Value.Null
     layout:BlockLayout=BlockLayout {}
     length:u64=0
@@ -154,7 +155,7 @@ priv fn inline_text(mut p:Page,s:str,depth:u64) {
         }
         if c==104 && (s[i..n].starts_with("https://") || s[i..n].starts_with("http://")) {
             let end=i
-            while end<n && s.byte(end)>32 && s.byte(end)!=62 {end+=1}
+            while end<n && s.byte(end)>32 && s.byte(end)!=60 && s.byte(end)!=62 {end+=1}
             while end>i && (s.byte(end-1)==46 || s.byte(end-1)==44 || s.byte(end-1)==41) {end-=1}
             plain(mut p,s[start..i].clone())
             piece(mut p,s[i..end].clone(),s[i..end].clone(),"link",s[i..end].clone())
@@ -209,14 +210,16 @@ priv fn row_text(mut p:Page,s:str,header:bool,columns:u64) {
     if start<s.len() && s.byte(start)==124 {start+=1}
     if start>0 {piece(mut p,s[0..start].clone(),"","hide","")}
     while start<s.len() && col<columns {
-        let end=s.find_from("|",start) ?? s.len()
-        while end>start && s.byte(end-1)==92 && end<s.len() {end=s.find_from("|",end+1) ?? s.len()}
+        let end=table_pipe(s,start)
         let a=start
         let b=end
         while a<b && s.byte(a)<=32 {a+=1}
         while b>a && s.byte(b-1)<=32 {b-=1}
         if a>start {piece(mut p,s[start..a].clone(),"","hide","")}
+        p.in_table_cell=true
         inline_text(mut p,s[a..b].clone(),0)
+        p.in_table_cell=false
+        put(mut p,"","","cellEnd","")
         if b<end {piece(mut p,s[b..end].clone(),"","hide","")}
         col+=1
         if end==s.len() {start=end;break}
@@ -383,6 +386,17 @@ test "rendering tracks source offsets including emoji, tasks and fences" {
 test "math delimiters and code preserve UTF-16 width" {
     let p=typeset("\u{24}\u{24}\nx^2\n\u{24}\u{24}",2)
     assert p.runs[0].kind=="equation"
+}
+
+test "table HTML breaks stay within a single cell paragraph" {
+    let md="| A | B |\n| --- | --- |\n| one<br>two | next |\n| https://example.com<br>end | last |\n\noutside<br>table"
+    let page=typeset(md,1)
+    let shown=""
+    let total:u64=0
+    for run in page.runs {shown.push(run.text);total+=run.n}
+    assert total==units(md)
+    assert shown.contains("one\u{2028}two\nnext") && shown.contains("outside\ntable")
+    assert shown.contains("https://example.com\u{2028}end")
 }
 
 

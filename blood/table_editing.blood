@@ -1,0 +1,79 @@
+namespace fullbleed
+
+priv fn table_pipe(row:str,start:u64) -> u64 {
+    let end=row.find_from("|",start) ?? row.len()
+    while end<row.len() {
+        let slash=end
+        while slash>start && row.byte(slash-1)==92 {slash-=1}
+        if (end-slash)%2==0 {break}
+        end=row.find_from("|",end+1) ?? row.len()
+    }
+    end
+}
+
+priv fn table_indent(row:str) -> u64 {
+    let start:u64=0
+    while start<row.len() && (row.byte(start)==32 || row.byte(start)==9) {start+=1}
+    start
+}
+
+priv fn table_line_start(source:str,pos:u64) -> u64 {
+    let a=pos
+    while a>0 && source.byte(a-1)!=10 {a-=1}
+    a
+}
+
+priv fn table_line_end(source:str,pos:u64) -> u64 {
+    source.find_from("\n",pos) ?? source.len()
+}
+
+priv fn table_row_columns(source:str,line:u64) -> u64 {
+    let page=typeset(source,0)
+    let offset:u64=0
+    let columns:u64=0
+    for run in page.runs {
+        if offset>line {break}
+        if run.kind=="table" {columns=run.arg.len()}
+        if offset==line && (run.kind=="table" || run.kind=="row") {return columns}
+        offset+=run.n
+    }
+    0
+}
+
+priv fn table_break_edit(source:str,selection:CocoaRange) -> Option<Change> {
+    let a=byte_at_unit(source,selection.start)
+    if a>source.len() {return .None}
+    let line=table_line_start(source,a)
+    let row=source[line..table_line_end(source,line)]
+    if !row.contains("|") {return .None}
+    let start=units(source[0..line])
+    let first=byte_at_unit(row,selection.start-start)
+    let last=byte_at_unit(row,selection.start-start+selection.length)
+    if last>row.len() {return .None}
+    let cell=table_indent(row)
+    if cell<row.len() && row.byte(cell)==124 {cell+=1}
+    for _col in 0..table_row_columns(source,start) {
+        if cell>=row.len() || (cell>0 && row.byte(cell-1)==124 && row[cell..row.len()].trim().is_empty()) {break}
+        let end=table_pipe(row,cell)
+        if first>=cell && last<=end {
+            return .Some(Change {start:selection.start,length:selection.length,text:"<br>",caret:selection.start+4})
+        }
+        cell=end+1
+    }
+    .None
+}
+
+test "Source table breaks replace text within one cell and preserve UTF-16 offsets" {
+    let md="| 🩸a\\|b | next |\n| --- | --- |\n| one | two |"
+    let change=table_break_edit(md,CocoaRange {start:4,length:4}) ?? {assert false;return}
+    assert change.start==4 && change.length==4 && change.text=="<br>" && change.caret==8
+    assert table_break_edit(md,CocoaRange {start:4,length:8}).is_none()
+    assert table_break_edit(md,CocoaRange {start:21}).is_none()
+    assert table_break_edit(md,CocoaRange {start:units(md)-2}).is_some()
+}
+
+test "Source table breaks ignore lookalikes in prose, comments and code fences" {
+    assert table_break_edit("a | b\nplain",CocoaRange {start:1}).is_none()
+    assert table_break_edit("<!--\n| a |\n| --- |\n-->",CocoaRange {start:8}).is_none()
+    assert table_break_edit("```md\n| a |\n| --- |\n```",CocoaRange {start:8}).is_none()
+}

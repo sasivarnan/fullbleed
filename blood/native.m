@@ -45,6 +45,24 @@ _Static_assert(sizeof(NSRange)==2*sizeof(Key),"TextKit requires 64-bit ranges");
 extern void fullbleed_track_view(id,bool);
 extern bool fullbleed_pointer(id,id,bool,bool);
 extern bool fullbleed_source_return(id,bool,const Key *,size_t);
+extern bool fullbleed_source_table_break(id);
+static NSTextTableBlock *tableBlock(NativeText *view,NSUInteger pos){
+    if(pos>=view.string.length)return nil;
+    NSParagraphStyle *style=[view.textStorage attribute:NSParagraphStyleAttributeName atIndex:pos effectiveRange:NULL];
+    NSTextBlock *block=style.textBlocks.lastObject;
+    return [block isKindOfClass:NSTextTableBlock.class]?(NSTextTableBlock *)block:nil;
+}
+static NSTextTableBlock *visualCell(NativeText *view,NSRange r){
+    if(view.source || !visual() || !view.editable || updating || !generation || view.hasMarkedText)return nil;
+    NSTextTableBlock *block=tableBlock(view,r.location);
+    if(r.length && block!=tableBlock(view,NSMaxRange(r)))return nil;
+    return block;
+}
+static NSUInteger cellEnd(NativeText *view,NSRange r){
+    if(r.length || !pageReady || r.location>=view.string.length)return 0;
+    return [[view.textStorage attribute:@"FBCellEnd" atIndex:r.location effectiveRange:NULL] unsignedIntegerValue];
+}
+void editorEvent(NSString *,NSRange,id,NSRange);
 @implementation NativeText
 // Tiling a scroll bar resizes its NSTextView. AppKit then tries to center
 // the insertion point, consuming the top inset or jumping a restored tab.
@@ -60,6 +78,17 @@ extern bool fullbleed_source_return(id,bool,const Key *,size_t);
 }
 - (void)keyDown:(NSEvent *)event{
     if(quickKey(event))return;
+    NSEventModifierFlags modifiers=event.modifierFlags &
+        (NSEventModifierFlagOption|NSEventModifierFlagCommand|NSEventModifierFlagControl|NSEventModifierFlagShift);
+    if((event.keyCode==36 || event.keyCode==76) && modifiers==NSEventModifierFlagOption && self.selectedRanges.count==1){
+        if(self.source && self.editable && !updating && generation && fullbleed_source_table_break(self))return;
+        NSRange r=self.selectedRange;
+        NSTextTableBlock *block=visualCell(self,r);
+        if(block){
+            editorEvent(@"tableInput",r,@"<br>",NSMakeRange(cellEnd(self,r),0));
+            return;
+        }
+    }
     [super keyDown:event];
 }
 - (void)insertNewline:(id)sender {

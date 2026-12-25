@@ -19,6 +19,7 @@ static NSMutableDictionary *undoManagers;
 static NSUndoManager *history;
 static NSData *ranges,*fences;
 static Key visualDraft[3];
+static Key pendingTable;
 void fullbleed_set_draft(Key header,Key diagram,bool pending){
     visualDraft[0]=header;visualDraft[1]=diagram;visualDraft[2]=pending;
 }
@@ -156,6 +157,7 @@ void fullbleed_keep_style(id name,id prefs,id theme,id view){
 }
 void fullbleed_begin_tab(NSNumber *tab,NSString *path,NSUndoManager *manager){
     generation=tab;pathForImages=path;history=manager;
+    pendingTable=0;
 }
 void fullbleed_clear_generation(void){generation=nil;}
 void fullbleed_document_path(NSString *path){pathForImages=path;}

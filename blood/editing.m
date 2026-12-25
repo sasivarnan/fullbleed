@@ -6,6 +6,14 @@ void editorEvent(NSString *op,NSRange r,id value,NSRange after){
         !sourceScroll.hidden,visual(),pageReady,visualDraft,3,DISPLAY_SPANS);
 }
 static const NSRange caret={0,0};
+Key fullbleed_pending_table(void){
+    if(![preferences[@"align_tables"] boolValue])pendingTable=0;
+    return pendingTable;
+}
+void fullbleed_track_table(Key start){
+    pendingTable=[preferences[@"align_tables"] boolValue]?start:0;
+}
+bool fullbleed_auto_align_tables(void){return [preferences[@"align_tables"] boolValue];}
 void fullbleed_register_edit(NSRange r,NSString *old,NSRange selection){
     [history registerUndoWithTarget:sourceText handler:^(NativeText *target){editorEvent(@"edit",r,old,selection);}];
 }

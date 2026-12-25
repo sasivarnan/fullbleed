@@ -11,10 +11,99 @@ priv fn table_pipe(row:str,start:u64) -> u64 {
     end
 }
 
+priv struct TableField {
+    start:u64
+    end:u64
+    limit:u64
+}
+
 priv fn table_indent(row:str) -> u64 {
     let start:u64=0
     while start<row.len() && (row.byte(start)==32 || row.byte(start)==9) {start+=1}
     start
+}
+
+priv fn table_fields(row:str) -> Vec<TableField> {
+    let fields:Vec<TableField> = []
+    let start=table_indent(row)
+    if start<row.len() && row.byte(start)==124 {start+=1}
+    while start<row.len() {
+        if row[start..row.len()].trim().is_empty() {break}
+        let limit=table_pipe(row,start)
+        let a=start
+        let b=limit
+        while a<b && row.byte(a)<=32 {a+=1}
+        while a<b && row.byte(b-1)<=32 {b-=1}
+        fields.push(TableField {start:a,end:b,limit})
+        start=limit+1
+    }
+    move fields
+}
+
+priv fn fill_table_width(mut text:str,mark:str,count:u64) {
+    for _i in 0..count {text.push(mark)}
+}
+
+priv fn aligned_table(table:str,start:u64,caret:u64) -> Option<Change> {
+    let rows=table.split("\n")
+    if rows.len()<2 || !is_separator(rows[1]) {return .None}
+    let specs=table_fields(rows[1])
+    if specs.is_empty() {return .None}
+    let fields:Vec<Vec<TableField>> = []
+    let widths:Vec<u64> = []
+    for f in specs {
+        let value=rows[1][f.start..f.end]
+        let left=if value.starts_with(":") {1u64} else {0}
+        let right=if value.ends_with(":") {1u64} else {0}
+        if value.len()<3+left+right {return .None}
+        for c in value[left..value.len()-right].chars() {if c!=45 {return .None}}
+        widths.push(3+left+right)
+    }
+    for i in 0..rows.len() {
+        let cells=table_fields(rows[i])
+        if cells.len()!=specs.len() {return .None}
+        if i!=1 {
+            for j in 0..cells.len() {
+                widths[j]=std.num.max(widths[j],units(rows[i][cells[j].start..cells[j].end]))
+            }
+        }
+        fields.push(move cells)
+    }
+    let text=""
+    let offset:u64=0
+    let mapped:u64=0
+    let found=false
+    for i in 0..rows.len() {
+        let row=rows[i]
+        if i>0 {text.push("\n")}
+        text.push(row[0..table_indent(row)])
+        text.push("|")
+        for j in 0..specs.len() {
+            let cell=fields[i][j]
+            let value=row[cell.start..cell.end]
+            text.push(" ")
+            if !found && caret<=offset+units(row[0..cell.limit]) {
+                let first=offset+units(row[0..cell.start])
+                mapped=units(text)+std.num.min(units(value),if caret>first {caret-first} else {0})
+                found=true
+            }
+            if i==1 {
+                let left=value.starts_with(":")
+                let right=value.ends_with(":")
+                if left {text.push(":")}
+                fill_table_width(mut text,"-",widths[j]-(if left {1} else {0})-(if right {1} else {0}))
+                if right {text.push(":")}
+            } else {
+                text.push(value)
+                fill_table_width(mut text," ",widths[j]-units(value))
+            }
+            text.push(" |")
+        }
+        if row.ends_with("\r") {text.push("\r")}
+        offset+=units(row)+1
+    }
+    let target=if found {mapped} else {units(text)}
+    .Some(Change {start,length:units(table),caret:start+target,text:move text})
 }
 
 priv fn table_line_start(source:str,pos:u64) -> u64 {
@@ -61,6 +150,96 @@ priv fn table_break_edit(source:str,selection:CocoaRange) -> Option<Change> {
         cell=end+1
     }
     .None
+}
+
+priv fn table_source_range(source:str,pos:u64) -> Option<CocoaRange> {
+    let a=byte_at_unit(source,pos)
+    if a>source.len() {return .None}
+    let line=table_line_start(source,a)
+    let end=table_line_end(source,line)
+    if !source[line..end].contains("|") {return .None}
+    let sep=if end<source.len() {end+1} else {end}
+    let first=line
+    if !is_separator(source[sep..table_line_end(source,sep)]) {
+        sep=line
+        while sep>0 && !is_separator(source[sep..table_line_end(source,sep)]) {
+            sep=table_line_start(source,sep-1)
+            let row=source[sep..table_line_end(source,sep)]
+            if !row.contains("|") {return .None}
+        }
+        if sep==0 {return .None}
+        first=table_line_start(source,sep-1)
+    }
+    let last=table_line_end(source,sep)
+    while last<source.len() {
+        let next=last+1
+        let next_end=table_line_end(source,next)
+        if !source[next..next_end].contains("|") || is_separator(source[next..next_end]) {break}
+        if next_end<source.len() && is_separator(source[next_end+1..table_line_end(source,next_end+1)]) {break}
+        last=next_end
+    }
+    if a>last || !source[first..table_line_end(source,first)].contains("|") {return .None}
+    .Some(CocoaRange {start:units(source[0..first]),length:units(source[first..last])})
+}
+
+priv fn format_table(source:str,pos:u64) -> Option<Change> {
+    let range=table_source_range(source,pos) ?? return .None
+    let first=byte_at_unit(source,range.start)
+    let last=first+byte_at_unit(source[first..source.len()],range.length)
+    let table=source[first..last]
+    let change=aligned_table(table,range.start,pos-range.start) ?? return .None
+    if change.text==table {return .None}
+    let expected:u64=1
+    for c in table.chars() {if c==10 {expected+=1}}
+    let page=typeset(source,0)
+    let offset:u64=0
+    let found=false
+    let rows:u64=0
+    for run in page.runs {
+        if offset>=range.start+range.length {break}
+        if offset==range.start && run.kind=="table" {found=true}
+        else if found && run.kind=="table" {return .None}
+        if found && run.kind=="row" {rows+=1}
+        offset+=run.n
+    }
+    if found && rows+2==expected {.Some(move change)} else {.None}
+}
+
+priv fn align_departed_table(source:str,start:u64,selection:CocoaRange) -> Option<Change> {
+    let range=table_source_range(source,start) ?? return .None
+    if range.start!=start {return .None}
+    let end=range.start+range.length
+    if selection.start<=end && selection.start+selection.length>=start {return .None}
+    let change=format_table(source,start) ?? return .None
+    change.caret=if selection.start>end {selection.start-change.length+units(change.text)} else {selection.start}
+    change.selected=selection.length
+    .Some(move change)
+}
+
+test "format table preserves markers, escaped pipes and UTF-16 carets" {
+    let md="Lead\n\n| Name | Kind |\n| :--- | ---: |\n| A\\|B | 🩸<br> |\n\nTail"
+    let pos=units(md[0..md.find_from("🩸",0) ?? 0])+6
+    let change=format_table(md,pos) ?? {assert false;return}
+    assert change.start==6
+    assert change.text=="| Name | Kind   |\n| :--- | -----: |\n| A\\|B | 🩸<br> |"
+    assert change.caret==6+units("| Name | Kind   |\n| :--- | -----: |\n| A\\|B | 🩸<br>")
+}
+
+test "alignment leaves text and irregular tables alone" {
+    assert format_table("a | b\nplain",1).is_none()
+    assert format_table("```md\n| a |\n| --- |\n```",8).is_none()
+    assert format_table("<!--\n| a |\n| --- |\n-->",8).is_none()
+    assert format_table("| a | b |\n| --- | --- |\n```a|b\n```",3).is_none()
+    assert aligned_table("| a | b |\n| --- | --- |\n| short |",0,0).is_none()
+    assert aligned_table("| a | b |\n| --- | --- |\n| extra | b | c |",0,0).is_none()
+}
+
+test "automatic alignment waits until the selection leaves the table" {
+    let md="| a | b |\n| --- | --- |\n\nTail"
+    assert align_departed_table(md,0,CocoaRange {start:4}).is_none()
+    let change=align_departed_table(md,0,CocoaRange {start:units(md)-4,length:4}) ?? {assert false;return}
+    assert change.text=="| a   | b   |\n| --- | --- |"
+    assert change.caret==units(change.text)+2 && change.selected==4
 }
 
 test "Source table breaks replace text within one cell and preserve UTF-16 offsets" {

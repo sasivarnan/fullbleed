@@ -42,6 +42,9 @@ priv extern service EditorKit {
     fn quick() = "updateQuick"
     fn draw(reveal:bool) = "fullbleed_redraw"
     fn enqueue(event:Cocoa) = "fullbleed_enqueue"
+    fn pending_table() -> u64 = "fullbleed_pending_table"
+    fn track_table(start:u64) = "fullbleed_track_table"
+    fn auto_align_tables() -> bool = "fullbleed_auto_align_tables"
 }
 
 @derive(Copy)
@@ -109,6 +112,22 @@ priv fn remember_edit(manager:Cocoa,range:CocoaRange,old:Cocoa,selection:CocoaRa
 }
 
 
+priv fn track_edited_table(v:EditorViews,pos:u64) needs {EditorKit,Foundation} {
+    if !EditorKit.auto_align_tables() || EditorKit.undoing(v.history) || EditorKit.redoing(v.history) {
+        EditorKit.track_table(0)
+        return
+    }
+    let source=EditorKit.string(v.source)
+    let line=EditorKit.substring(source,EditorKit.line(source,CocoaRange {start:pos}))
+    if cocoa_text(line).contains("|") {
+        if table_source_range(cocoa_text(source),pos) is .Some(range) {
+            EditorKit.track_table(range.start+1)
+            return
+        }
+    }
+    EditorKit.track_table(0)
+}
+
 priv fn edit_text(v:EditorViews,r:CocoaRange,input:Cocoa,selection:CocoaRange,mut draft:[u64]) needs {EditorKit,Foundation} {
     let current=EditorKit.string(v.source)
     let total=EditorKit.length(current)
@@ -127,10 +146,28 @@ priv fn edit_text(v:EditorViews,r:CocoaRange,input:Cocoa,selection:CocoaRange,mu
         draft[header_slot]=edited_header(draft[header_slot],before,line.start,header)
     }
     EditorKit.updating(false)
+    track_edited_table(v,r.start)
     editor_notice(v,true,false)
     if v.visible && EditorKit.window(v.source) is .Some(window) {
         if EditorKit.active(window) {EditorKit.reveal(v.source,selected)}
     }
+}
+
+priv fn align_on_departure(v:EditorViews,mut draft:[u64]) needs {EditorKit,Foundation} {
+    let pending=EditorKit.pending_table()
+    if pending==0 || EditorKit.marked(v.source) || EditorKit.marked(v.page) {return}
+    let source=EditorKit.string(v.source)
+    if v.previous==0 || !EditorKit.equal(Cocoa {raw:v.previous},source) {return}
+    let selection=EditorKit.selected(v.source)
+    let body=cocoa_text(source)
+    if table_source_range(body,pending-1) is .Some(range) {
+        if selection.start<=range.start+range.length && selection.start+selection.length>=range.start {return}
+    }
+    if align_departed_table(body,pending-1,selection) is .Some(change) {
+        edit_text(v,CocoaRange {start:change.start,length:change.length},ns(change.text),
+            CocoaRange {start:change.caret,length:change.selected},mut draft)
+    }
+    EditorKit.track_table(0)
 }
 
 priv fn apply_visual(v:EditorViews,change:Change,moving:bool,reveal:bool,mut draft:[u64],spans:[u64],fences:[u64]) needs {EditorKit,Foundation} {
@@ -251,7 +288,10 @@ pub fn editor_event(op:Cocoa,move r:CocoaRange,payload:u64,move after:CocoaRange
                 select_text(v,target,true,spans,fences)
                 post_editor(v,"write",Cocoa {},0,0)
             }
-            "reveal" | "select" => select_text(v,r,name=="reveal",spans,fences)
+            "reveal" | "select" => {
+                select_text(v,r,name=="reveal",spans,fences)
+                align_on_departure(v,mut draft)
+            }
             "edit" => edit_text(v,r,arg,after,mut draft)
             "input" | "tableInput" => type_visual(v,r,arg,name=="tableInput",after.start,mut draft,spans,fences)
             "hit" => {if payload!=0 {editor_hit(v,arg,mut draft,spans,fences)}}
@@ -278,10 +318,12 @@ pub fn editor_event(op:Cocoa,move r:CocoaRange,payload:u64,move after:CocoaRange
                 } else if previous!=0 && EditorKit.equal(Cocoa {raw:previous},EditorKit.string(source)) {
                     editor_notice(v,false,false)
                 }
+                align_on_departure(v,mut draft)
             }
             "change" => {
                 if payload!=source.raw || EditorKit.marked(source) {return}
                 if previous!=0 && EditorKit.equal(Cocoa {raw:previous},EditorKit.string(source)) {return}
+                track_edited_table(v,EditorKit.selected(source).start)
                 editor_notice(v,true,true)
                 EditorKit.quick()
             }

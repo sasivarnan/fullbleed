@@ -198,7 +198,7 @@ priv fn inline_text(mut p:Page,s:str,depth:u64) {
 
 priv fn is_separator(row:str) -> bool {
     if !row.contains("|") || !row.contains("---") {return false}
-    for c in row.chars() {if c!=32 && c!=45 && c!=58 && c!=124 {return false}}
+    for c in row.trim().chars() {if c!=32 && c!=45 && c!=58 && c!=124 {return false}}
     true
 }
 

@@ -62,6 +62,7 @@ priv fn table_text(cols:u64,rows:u64) -> str {
         s.push("\n|")
         for _x in 0..cols {s.push("   |")}
     }
+    if aligned_table(s,0,0) is .Some(change) {return change.text.clone()}
     move s
 }
 
@@ -84,7 +85,7 @@ priv fn format_edit(source:str,start:u64,length:u64,op:str,language:str,quick:bo
         return .Some(Change {start,length,text:table_text(cols,rows),caret:start+2,selected:8})
     } else if op=="table" {
         block=true
-        value="| Column | Value |\n| --- | --- |\n| Item | 1 |"
+        value="| Column | Value |\n| ------ | ----- |\n| Item   | 1     |"
     } else if op=="diagram" || op=="fence" {
         block=true
         if op=="diagram" {
@@ -310,7 +311,7 @@ test "format changes preserve UTF-16 selections and toggle multiple numbered lin
     let .Some(n)=format_edit("1. a\n2. b\n",0,10,"number","",false,0,0) else {assert false;return}
     assert n.text=="a\nb" && n.length==9
     let .Some(t)=format_edit("/table",0,6,"table","",true,2,1) else {assert false;return}
-    assert t.text=="| Column 1 | Column 2 |\n| --- | --- |\n|   |   |" && t.caret==2
+    assert t.text=="| Column 1 | Column 2 |\n| -------- | -------- |\n|          |          |" && t.caret==2
 }
 test "fences respect marker width, indentation and UTF-16 positions" {
     let s="😀\n  ```` php title\n```\ntext\n`````\n"

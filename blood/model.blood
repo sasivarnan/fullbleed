@@ -59,6 +59,7 @@ priv struct Preferences {
     slash:bool=true
     remote_images:bool=true
     wrap:bool=true
+    align_tables:bool=false
     current:bool=true
     vertical:bool=false
     reverse:bool=false
